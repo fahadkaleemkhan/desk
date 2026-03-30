@@ -10,11 +10,23 @@ cd desk
 bash install.sh
 ```
 
-This copies `desk.sh` and `SKILL.md` to `~/.claude/skills/desk/` and optionally symlinks `desk` to `/usr/local/bin`.
+This does two things:
+
+1. **Global install** — copies `desk.sh` and `SKILL.md` to `~/.claude/skills/desk/`, optionally symlinks `desk` to `/usr/local/bin`
+2. **Project setup** — prompts for a project directory, then:
+   - Creates `tasks/`, `sessions/`, `handoffs/` subdirectories (names configurable)
+   - Writes env vars to `<project>/.claude/settings.local.json`
+   - Copies the skill into `<project>/.claude/skills/desk/` so it works on Claude Code web
+
+To configure additional project directories later:
+
+```bash
+bash install.sh /path/to/project
+```
 
 ## Configuration
 
-desk requires three environment variables pointing to your task directories. Set them in your project's `.claude/settings.local.json`:
+desk requires three environment variables pointing to your task directories. The installer writes these to each project's `.claude/settings.local.json` automatically:
 
 ```json
 {
@@ -26,7 +38,7 @@ desk requires three environment variables pointing to your task directories. Set
 }
 ```
 
-Or export them in your shell profile. Different projects can point to different directories.
+Different projects can point to different directories.
 
 ## Usage
 
@@ -38,12 +50,6 @@ desk help
 ```
 
 Inside Claude Code, invoke via the `/desk` skill — it reads `SKILL.md` for context on task workflows, session management, dispatch, and handoff conventions.
-
-## Claude Code web
-
-The installer can optionally generate a `.claude/setup.sh` in your current git repo. This file is intended to bootstrap desk in Claude Code's cloud environment so the `/desk` skill works there too.
-
-**Caveat:** Whether Claude Code web actually executes `.claude/setup.sh` on environment start has not been verified yet. If you're using this, test it and update this section.
 
 ## How it works
 
