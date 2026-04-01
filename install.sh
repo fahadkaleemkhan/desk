@@ -72,36 +72,79 @@ configure_project() {
     echo "  $sessions_path"
     echo "  $handoffs_path"
 
-    # --- Write env vars to .claude/settings.local.json ---
+    # --- Write env vars + permissions to .claude/settings.local.json ---
     local claude_dir="$project_dir/.claude"
     local settings_file="$claude_dir/settings.local.json"
     mkdir -p "$claude_dir"
+
+    # Relative paths for permission rules (relative to project dir)
+    local tasks_rel="${tasks_path#$project_dir/}"
+    local sessions_rel="${sessions_path#$project_dir/}"
+    local handoffs_rel="${handoffs_path#$project_dir/}"
+
+    local desk_permissions=(
+        "Bash(bash $GLOBAL_SKILL_DEST/desk.sh*)"
+        "Read($tasks_rel/*)"
+        "Edit($tasks_rel/*)"
+        "Write($tasks_rel/*)"
+        "Read($sessions_rel/*)"
+        "Edit($sessions_rel/*)"
+        "Write($sessions_rel/*)"
+        "Read($handoffs_rel/*)"
+        "Edit($handoffs_rel/*)"
+        "Write($handoffs_rel/*)"
+    )
 
     if [[ -f "$settings_file" ]]; then
         if command -v jq &> /dev/null; then
             local tmp_file
             tmp_file=$(mktemp)
+
+            # Build JSON array of permissions
+            local perms_json="[]"
+            for perm in "${desk_permissions[@]}"; do
+                perms_json=$(echo "$perms_json" | jq --arg p "$perm" '. + [$p]')
+            done
+
             jq --arg t "$tasks_path" --arg s "$sessions_path" --arg h "$handoffs_path" \
-                '.env = (.env // {}) + {DESK_TASKS_PATH: $t, DESK_SESSIONS_PATH: $s, DESK_HANDOFFS_PATH: $h}' \
+               --argjson perms "$perms_json" \
+                '.env = (.env // {}) + {DESK_TASKS_PATH: $t, DESK_SESSIONS_PATH: $s, DESK_HANDOFFS_PATH: $h}
+                 | .permissions = (.permissions // {})
+                 | .permissions.allow = ((.permissions.allow // []) + ($perms - (.permissions.allow // [])))' \
                 "$settings_file" > "$tmp_file" && mv "$tmp_file" "$settings_file"
             echo ""
-            echo "Updated: $settings_file (merged desk env vars)"
+            echo "Updated: $settings_file (merged env vars + permissions)"
         else
             echo ""
             echo "WARNING: $settings_file already exists and jq is not installed."
             echo "Add these manually under \"env\":"
-            echo ""
             echo "  \"DESK_TASKS_PATH\": \"$tasks_path\","
             echo "  \"DESK_SESSIONS_PATH\": \"$sessions_path\","
             echo "  \"DESK_HANDOFFS_PATH\": \"$handoffs_path\""
+            echo ""
+            echo "And these under \"permissions.allow\":"
+            for perm in "${desk_permissions[@]}"; do
+                echo "  \"$perm\""
+            done
         fi
     else
+        # Build permissions array for fresh file
+        local perms_str=""
+        for i in "${!desk_permissions[@]}"; do
+            if [[ $i -gt 0 ]]; then perms_str+=","; fi
+            perms_str+=$'\n'"      \"${desk_permissions[$i]}\""
+        done
+
         cat > "$settings_file" <<SETTINGS_EOF
 {
   "env": {
     "DESK_TASKS_PATH": "$tasks_path",
     "DESK_SESSIONS_PATH": "$sessions_path",
     "DESK_HANDOFFS_PATH": "$handoffs_path"
+  },
+  "permissions": {
+    "allow": [$perms_str
+    ]
   }
 }
 SETTINGS_EOF
@@ -109,15 +152,39 @@ SETTINGS_EOF
         echo "Created: $settings_file"
     fi
 
-    # --- Install skill into project .claude/skills/desk/ ---
-    local project_skill_dir="$claude_dir/skills/desk"
-    mkdir -p "$project_skill_dir"
-    cp "$REPO_DIR/desk.sh" "$project_skill_dir/desk.sh"
-    cp "$REPO_DIR/SKILL.md" "$project_skill_dir/SKILL.md"
-    chmod +x "$project_skill_dir/desk.sh"
-    echo ""
-    echo "Installed skill to $project_skill_dir"
-    echo "  (This makes /desk work in Claude Code web for this project.)"
+    # --- Add env vars to shell profile ---
+    local shell_rc=""
+    if [[ -f "$HOME/.zshrc" ]]; then
+        shell_rc="$HOME/.zshrc"
+    elif [[ -f "$HOME/.bashrc" ]]; then
+        shell_rc="$HOME/.bashrc"
+    fi
+
+    if [[ -n "$shell_rc" ]]; then
+        # Remove any existing desk env block (between markers)
+        if grep -q '# desk-begin' "$shell_rc" 2>/dev/null; then
+            sed -i.bak '/^# desk-begin$/,/^# desk-end$/d' "$shell_rc" && rm -f "${shell_rc}.bak"
+        fi
+
+        cat >> "$shell_rc" <<SHELL_EOF
+
+# desk-begin
+export DESK_TASKS_PATH="$tasks_path"
+export DESK_SESSIONS_PATH="$sessions_path"
+export DESK_HANDOFFS_PATH="$handoffs_path"
+# desk-end
+SHELL_EOF
+        echo ""
+        echo "Added env vars to $shell_rc"
+        echo "  Run 'source $shell_rc' or open a new terminal to apply."
+    else
+        echo ""
+        echo "WARNING: Could not find .zshrc or .bashrc."
+        echo "Add these exports to your shell profile:"
+        echo "  export DESK_TASKS_PATH=\"$tasks_path\""
+        echo "  export DESK_SESSIONS_PATH=\"$sessions_path\""
+        echo "  export DESK_HANDOFFS_PATH=\"$handoffs_path\""
+    fi
 }
 
 # ---------------------------------------------------------------------------

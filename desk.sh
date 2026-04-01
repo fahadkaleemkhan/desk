@@ -31,13 +31,18 @@ desk — task CLI
 
 Commands:
   desk new <slug> [flags]       Create a new task
+  desk pick <id> [flags]        Pick up a task (set active + lock)
+  desk done <id>                Mark a task as done
   desk session [flags]          Create a new session file
-  desk board [--backlog]        Regenerate the task board
+  desk board [--backlog]        Show the task board
   desk help                     Show this help
 
 Flags for `new`:
   -p <priority>     P1 | P2 | P3          (default: P2)
   -m <mode>         auto | guided | collaborative | manual  (default: guided)
+
+Flags for `pick`:
+  -e <pid>          Executor PID to lock with (default: current PID)
 
 Flags for `session`:
   -d <description>  Kebab-case description appended to filename
@@ -45,8 +50,9 @@ Flags for `session`:
 Examples:
   desk new fix-login-bug
   desk new add-export-csv -p P1
-  desk new refactor-auth -p P1 -m auto
-  desk session
+  desk pick t036
+  desk pick t036 -e 12345
+  desk done t036
   desk session -d redesigning-task-board
   desk board
   desk board --backlog
@@ -65,6 +71,26 @@ get_field() {
             exit
         }
     ' "$file"
+}
+
+find_task_file() {
+    local id="$1"
+    local match
+    match=$(ls "$DESK_TASKS_PATH"/${id}-*.md 2>/dev/null | head -1)
+    if [[ -z "$match" ]]; then
+        echo "ERROR: No task file found for $id" >&2
+        return 1
+    fi
+    echo "$match"
+}
+
+set_field() {
+    local file="$1" key="$2" value="$3"
+    if [[ "$(uname)" == "Darwin" ]]; then
+        sed -i '' "s|^${key}:.*|${key}: ${value}|" "$file"
+    else
+        sed -i "s|^${key}:.*|${key}: ${value}|" "$file"
+    fi
 }
 
 make_display_name() {
@@ -411,6 +437,101 @@ cmd_board() {
     echo "⚡ auto · 🧭 guided · 🤝 collaborative · 👤 manual"
 }
 
+# ---------------------------------------------------------------------------
+# cmd_pick — pick up a task
+# ---------------------------------------------------------------------------
+
+cmd_pick() {
+    if [[ $# -lt 1 ]]; then
+        echo "Error: task ID is required"
+        echo "Usage: desk pick <id> [-e executor_id]"
+        exit 1
+    fi
+
+    local id="$1"; shift
+    local executor_id="$$"
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -e) executor_id="${2:?'-e requires a value'}"; shift 2 ;;
+            *)  echo "Unknown flag: $1"; exit 1 ;;
+        esac
+    done
+
+    local file
+    file=$(find_task_file "$id") || exit 1
+
+    local current_status
+    current_status=$(get_field "$file" "status")
+    local current_executor
+    current_executor=$(get_field "$file" "executor_id")
+
+    if [[ "$current_status" == "done" ]]; then
+        echo "ERROR: $id is already done."
+        exit 1
+    fi
+
+    if [[ -n "$current_executor" ]] && kill -0 "$current_executor" 2>/dev/null; then
+        echo "ERROR: $id is locked by PID $current_executor (still running)."
+        exit 1
+    fi
+
+    local now
+    now=$(date +"%d-%m-%y %H:%M")
+
+    set_field "$file" "status" "active"
+    set_field "$file" "executor_id" "$executor_id"
+
+    # Only set started if not already set
+    local existing_started
+    existing_started=$(get_field "$file" "started")
+    if [[ -z "$existing_started" ]]; then
+        set_field "$file" "started" "$now"
+    fi
+
+    local title
+    title=$(get_field "$file" "title")
+    echo "Picked up: $id — $(make_display_name "$title")"
+    echo "Executor: $executor_id"
+}
+
+# ---------------------------------------------------------------------------
+# cmd_done — mark a task as done
+# ---------------------------------------------------------------------------
+
+cmd_done() {
+    if [[ $# -lt 1 ]]; then
+        echo "Error: task ID is required"
+        echo "Usage: desk done <id>"
+        exit 1
+    fi
+
+    local id="$1"
+
+    local file
+    file=$(find_task_file "$id") || exit 1
+
+    local current_status
+    current_status=$(get_field "$file" "status")
+
+    if [[ "$current_status" == "done" ]]; then
+        echo "ERROR: $id is already done."
+        exit 1
+    fi
+
+    local now
+    now=$(date +"%d-%m-%y %H:%M")
+
+    set_field "$file" "status" "done"
+    set_field "$file" "executor_id" ""
+    set_field "$file" "completed" "$now"
+
+    local title
+    title=$(get_field "$file" "title")
+    echo "Done: $id — $(make_display_name "$title")"
+    echo "Completed: $now"
+}
+
 # --- dispatch ---
 if [[ $# -lt 1 ]]; then
     usage
@@ -419,6 +540,8 @@ fi
 
 case "$1" in
     new)      shift; cmd_new "$@" ;;
+    pick)     shift; cmd_pick "$@" ;;
+    done)     shift; cmd_done "$@" ;;
     session)  shift; cmd_session "$@" ;;
     board)    shift; cmd_board "$@" ;;
     help|--help|-h) usage ;;
