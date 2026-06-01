@@ -40,11 +40,13 @@ depends_on:            # space-separated IDs — must be done first
 dispatch:              # keyword for dispatch matching
 executor_id:           # PID of locking session
 execution_mode: auto   # auto | guided | collaborative | manual
-context:               # key file/doc references
+context:               # key file/doc paths
 next:                  # first action for a fresh session. add path to handoff file if written
 started:               # DD-MM-YY HH:mm
 completed:             # DD-MM-YY HH:mm
 tags:
+parent:		       # task id of parent task. 
+children:	       # task ids of child tasks. 
 ---
 ```
 
@@ -82,17 +84,49 @@ executor_id:                            # PID of locking session (set by Claude 
 tasks: t029, p032                       # list of tasks taken up
 started:                                # DD-MM-YY HH:mm
 completed:                              # DD-MM-YY HH:mm
-links:                                  # paths of relevant docs
 ---
+
+## Links
+
+<!-- Relevant docs as markdown links, e.g. [schema_alignment.md](../dev/beaver/schema_alignment.md) -->
 
 The remaining session file is for free-form notes. Claude and the user update as they see fit.
 ```
+
+> **Never put markdown links in frontmatter.** A `[text](path.md)` or `[[wikilink]]` inside the `---` properties block breaks YAML parsing and corrupts Obsidian's Properties view. Frontmatter fields hold bare paths or IDs only; all clickable links go in the body — use the `## Links` section above, or inline in `## Log` (see below).
+
+#### Session structure — keep the live surface lean
+
+Sessions are a **decision surface, not a transcript**. The user shouldn't have to scroll through the whole file to find what needs their input. Structure each session like this:
+
+1. **`## Decisions needed now`** — at the top of the working area. Numbered list of open questions / approval gates. The user reads ONLY this section to respond. As soon as a question is answered, **move it out** — into `## Resolved` (one-line summary), or strike-through if trivial. Never leave answered questions mixed with open ones.
+
+2. **`## Status`** — one short paragraph: where we are, what's blocked, what's next. Updated **in place**, not appended.
+
+3. **`## Log`** — append-only history of decisions taken, with timestamps. Brief — one sentence per entry. Use pointers instead of inline detail, and **always format pointers as proper markdown links** — `[t068](../tasks/t068-port-answer-chunking-poc-to-beaver.md)`, `[schema_alignment.md § 3](../dev/beaver/schema_alignment.md)`. Bare paths or wikilink-style refs (`see t068.md`, `[[t068]]`) are not acceptable — they don't render as clickable links in Obsidian / GitHub / VS Code.
+
+**Push out, don't inline:**
+- Survey findings, exploration reports, code analysis → working doc in `dev/<area>/` or a sub-doc
+- Long rationale for a decision → the doc that owns the decision (task file, spec, working doc)
+- Implementation plans → the task's `next:` field or a handoff file in `DESK_HANDOFFS_PATH`
+- Boilerplate context already in linked docs → don't repeat; link
+
+**Inline is fine for:**
+- The 1–3 questions awaiting user input
+- One-line summaries that point to where the detail lives
+- The user's own notes/directives (they edit the file directly)
+
+**Anti-patterns:**
+- Multiple chronological "DD-MM-YY — X" sections that the user has to scroll through to find what's new
+- Resolved questions left in the open-questions list with answers underneath
+- Pasting full survey output / file contents / diffs into the session (link the source instead)
+- Free-form "Notes" sections that grow unbounded — split into Status + Log if they exceed ~40 lines
 
 #### Resuming existing sessions
 
 If the user mentions continuing/resuming prior work or you recognize this is a clear continuation, search recent session files for a match. If found:
 - **Incomplete (no `completed:` timestamp) + unlocked (no `executor_id`)** — resume in same file, set your `executor_id`
-- **Complete or locked** — create new session, add link to prior session in `links:`
+- **Complete or locked** — create new session, add a link to the prior session in the `## Links` section
 - **No match** — create new session file with id, empty obj field
 
 ---
